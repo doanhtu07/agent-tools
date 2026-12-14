@@ -10,13 +10,18 @@
     "lint": "pnpm -r --if-present lint",
     "where": "node scripts/where.mjs",
     "where:mcp": "node scripts/where.mjs mcp",
-    "where:skills": "node scripts/where.mjs skills"
+    "where:skills": "node scripts/where.mjs skills",
+    "resume:install": "node scripts/program-resume/install.mjs",
+    "resume:test": "node scripts/program-resume/test.mjs",
+    "rules:install": "node scripts/agent-rules/install.mjs",
+    "rules:test": "node scripts/agent-rules/test.mjs"
   },
   "devDependencies": {
     "@commitlint/cli": "^21.3.0",
     "@commitlint/config-conventional": "^21.3.0",
     "@playwright/mcp": "^0.0.86",
     "husky": "^9.1.7",
+    "jsonc-parser": "^3.3.1",
     "lint-staged": "^17.6.3",
     "prettier": "^3.10.1"
   }

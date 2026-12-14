@@ -28,6 +28,10 @@ pnpm install
 
 ## Tools
 
+- [`Agent rules`](docs/agent-rules.md) — shared always-on coding rules for Claude Code and OpenCode. One Markdown source installed as a Claude user rule and an OpenCode `instructions` entry.
+
+- [`Program resume`](docs/program-resume.md) — OSC 7577 reporters that restore Claude Code and OpenCode conversations after a terminal restart. One setup for Rex and herdr: a Claude `SessionStart` hook plus an OpenCode TUI plugin.
+
 - [`pnpm where`](docs/where.md) — find where MCP servers and skills are defined, and which copy wins
 
 - [`scripts/run-playwright-mcp.sh`](scripts/run-playwright-mcp.sh) — Playwright MCP pinned to this repo's `@playwright/mcp`, driving installed Chrome. Registered globally for both Claude Code and OpenCode.
