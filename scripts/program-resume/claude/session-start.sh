@@ -29,10 +29,37 @@ fi
 token=${OSC7577_TOKEN:-}
 [ -n "$token" ] || exit 0
 
+# The hook can run inside a detached helper, so PPID is only a hint. Walk up
+# to the Claude process and report for that pid.
+find_claude_pid() {
+    candidate=$1
+    hops=0
+
+    while [ -n "$candidate" ] && [ "$candidate" -gt 1 ] 2>/dev/null && [ "$hops" -lt 12 ]; do
+        command=$(ps -o command= -p "$candidate" 2>/dev/null || true)
+
+        case "$command" in
+            claude | claude\ * | */claude | */claude\ *) printf '%s\n' "$candidate"; return 0 ;;
+        esac
+
+        candidate=$(ps -o ppid= -p "$candidate" 2>/dev/null | tr -d ' ')
+        hops=$((hops + 1))
+    done
+
+    return 1
+}
+
 pid=${CLAUDE_AGENT_PID:-$PPID}
 case "$pid" in
-    '' | *[!0-9]*) exit 0 ;;
+    '' | *[!0-9]*) pid="" ;;
 esac
+
+if [ -n "$pid" ]; then
+    found=$(find_claude_pid "$pid" || true)
+    [ -n "$found" ] && pid=$found
+fi
+
+[ -n "$pid" ] || exit 0
 
 case "$cwd" in
     /*) ;;
@@ -58,6 +85,26 @@ body="pid=$pid:time=$time:argv=$argv:cwd=$(b64 "$cwd")"
 mac=$(printf '%s:%s' "$body" "$token" | $hash_cmd | cut -c1-64)
 [ -n "$mac" ] || exit 0
 
-tty=${PROGRAM_RESUME_TTY:-/dev/tty}
+# Hook stdout is captured by Claude, and a detached hook may not have /dev/tty.
+# Write to the Claude process's controlling terminal instead.
+tty=${PROGRAM_RESUME_TTY:-}
+if [ -z "$tty" ]; then
+    tty_name=$(ps -o tty= -p "$pid" 2>/dev/null | tr -d ' ')
+
+    case "$tty_name" in
+        '' | '?' | '??') ;;
+        *) tty="/dev/$tty_name" ;;
+    esac
+fi
+
+if [ -z "$tty" ]; then
+    tty=/dev/tty
+fi
+
+# PROGRAM_RESUME_TTY is a test hook and may not exist yet; the write creates it.
+if [ -z "${PROGRAM_RESUME_TTY:-}" ] && [ ! -w "$tty" ]; then
+    exit 0
+fi
+
 esc=$(printf '\033')
 printf '%s]7577;%s:mac=%s%s\\' "$esc" "$body" "$mac" "$esc" >"$tty" 2>/dev/null || exit 0

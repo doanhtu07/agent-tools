@@ -6,23 +6,26 @@
  *   node scripts/program-resume/install.mjs --dry-run
  *   node scripts/program-resume/install.mjs --uninstall
  *
- * The Claude reporter is a SessionStart hook. The OpenCode reporter is a TUI
- * plugin listed in tui.json. Both point at files in this checkout, so editing
- * the checkout changes what runs; re-run this script if the checkout moves.
+ * The Claude reporter is a SessionStart hook. The OpenCode reporter is a
+ * TUI-only plugin directory listed in cli.json. Both point at files in this
+ * checkout, so editing the checkout changes what runs; re-run this script if
+ * the checkout moves.
  */
 
 import fs from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
-import { fileURLToPath, pathToFileURL } from 'node:url'
+import { fileURLToPath } from 'node:url'
+
+import { applyEdits, modify, parse } from 'jsonc-parser'
 
 const HERE = path.dirname(fileURLToPath(import.meta.url))
-const ROOT = path.resolve(HERE, '../..')
 const CLAUDE_HOOK = path.join(HERE, 'claude/session-start.sh')
-const OPENCODE_PLUGIN = path.join(HERE, 'opencode/tui.js')
+const OPENCODE_PLUGIN_DIR = path.join(HERE, 'opencode')
+const OPENCODE_PLUGIN_FILE = path.join(OPENCODE_PLUGIN_DIR, 'tui.js')
 
 const CLAUDE_MARKER = 'scripts/program-resume/claude/session-start.sh'
-const OPENCODE_MARKER = 'program-resume/opencode/tui.js'
+const OPENCODE_MARKER = 'program-resume/opencode'
 const LEGACY_REX_HOOK = 'rex __internal session-start'
 
 function usage() {
@@ -64,10 +67,46 @@ function parseArgs(argv) {
   return args
 }
 
+function readText(file, fallback) {
+  try {
+    return fs.readFileSync(file, 'utf8')
+  } catch (error) {
+    if (error.code === 'ENOENT') return fallback
+    throw new Error(`cannot read ${file}: ${error.message}`)
+  }
+}
+
+function parseJsonc(file, text) {
+  const errors = []
+  const value = parse(text, errors, {
+    allowTrailingComma: true,
+    disallowComments: false,
+  })
+
+  if (errors.length > 0) {
+    throw new Error(`cannot parse ${file}`)
+  }
+
+  return value
+}
+
+function writeText(file, text, dryRun) {
+  if (dryRun) return
+
+  fs.mkdirSync(path.dirname(file), { recursive: true })
+
+  const backup = `${file}.program-resume.bak`
+
+  if (fs.existsSync(file) && !fs.existsSync(backup)) {
+    fs.copyFileSync(file, backup)
+  }
+
+  fs.writeFileSync(file, text)
+}
+
 function readJson(file, fallback) {
   try {
-    const text = fs.readFileSync(file, 'utf8')
-    return JSON.parse(text)
+    return JSON.parse(fs.readFileSync(file, 'utf8'))
   } catch (error) {
     if (error.code === 'ENOENT') return fallback
     throw new Error(`cannot read ${file}: ${error.message}`)
@@ -78,15 +117,14 @@ function writeJson(file, value, dryRun) {
   if (dryRun) return
 
   fs.mkdirSync(path.dirname(file), { recursive: true })
+
   const backup = `${file}.program-resume.bak`
 
   if (fs.existsSync(file) && !fs.existsSync(backup)) {
     fs.copyFileSync(file, backup)
   }
 
-  const temporary = `${file}.tmp.${process.pid}`
-  fs.writeFileSync(temporary, `${JSON.stringify(value, null, 2)}\n`)
-  fs.renameSync(temporary, file)
+  fs.writeFileSync(file, `${JSON.stringify(value, null, 2)}\n`)
 }
 
 function shellQuote(value) {
@@ -149,28 +187,71 @@ function updateClaudeSettings(settings, { uninstall }) {
   return settings
 }
 
-function updateTuiConfig(config, { uninstall }) {
-  const plugins = Array.isArray(config.plugin) ? config.plugin : []
+function updateCliConfig(file, { uninstall }) {
+  const before = readText(file, '{}\n')
+  const config = parseJsonc(file, before)
 
-  if (config.plugin !== undefined && !Array.isArray(config.plugin)) {
-    throw new Error("tui.json's plugin field must be an array")
+  if (config.plugins !== undefined && !Array.isArray(config.plugins)) {
+    throw new Error("cli.json's plugins field must be an array")
   }
 
-  const cleaned = plugins.filter(
+  if (uninstall && config.plugins === undefined) {
+    return { file, before, after: before }
+  }
+
+  const current = Array.isArray(config.plugins) ? config.plugins : []
+  const cleaned = current.filter(
     (entry) => !String(entry).includes(OPENCODE_MARKER),
   )
 
   if (!uninstall) {
-    cleaned.push(pathToFileURL(OPENCODE_PLUGIN).href)
+    cleaned.push(OPENCODE_PLUGIN_DIR)
   }
 
-  config.plugin = cleaned
+  if (JSON.stringify(current) === JSON.stringify(cleaned)) {
+    return { file, before, after: before }
+  }
 
-  return config
+  const edits = modify(before, ['plugins'], cleaned, {
+    formattingOptions: { insertSpaces: true, tabSize: 2, eol: '\n' },
+  })
+
+  return { file, before, after: applyEdits(before, edits) }
 }
 
-function printPlan(label, file, before, after, dryRun) {
-  const changed = JSON.stringify(before) !== JSON.stringify(after)
+// Older installs used tui.json, which OpenCode ignores for TUI-only plugins.
+// Remove only our entry so unrelated configuration stays intact.
+function updateLegacyTuiConfig(file) {
+  if (!fs.existsSync(file)) return null
+
+  const before = readText(file, '{}\n')
+  const config = parseJsonc(file, before)
+
+  if (config.plugin === undefined) {
+    return { file, before, after: before }
+  }
+
+  if (!Array.isArray(config.plugin)) {
+    throw new Error("tui.json's plugin field must be an array")
+  }
+
+  const cleaned = config.plugin.filter(
+    (entry) => !String(entry).includes(OPENCODE_MARKER),
+  )
+
+  if (JSON.stringify(config.plugin) === JSON.stringify(cleaned)) {
+    return { file, before, after: before }
+  }
+
+  const edits = modify(before, ['plugin'], cleaned, {
+    formattingOptions: { insertSpaces: true, tabSize: 2, eol: '\n' },
+  })
+
+  return { file, before, after: applyEdits(before, edits) }
+}
+
+function printPlan(label, { file, before, after }, dryRun) {
+  const changed = before !== after
   const verb = !changed ? 'unchanged' : dryRun ? 'would update' : 'updated'
   console.log(`${verb} ${label}: ${file}`)
 }
@@ -178,36 +259,55 @@ function printPlan(label, file, before, after, dryRun) {
 function main() {
   const args = parseArgs(process.argv.slice(2))
   const claudeFile = path.join(args.home, '.claude/settings.json')
+  const cliFile = path.join(args.home, '.config/opencode/cli.json')
   const tuiFile = path.join(args.home, '.config/opencode/tui.json')
+
+  const claudeExists = fs.existsSync(claudeFile)
+  const cliExists = fs.existsSync(cliFile)
 
   const settingsBefore = readJson(claudeFile, {})
   const settingsAfter = updateClaudeSettings(
     JSON.parse(JSON.stringify(settingsBefore)),
     args,
   )
-  const tuiBefore = readJson(tuiFile, {})
-  const tuiAfter = updateTuiConfig(JSON.parse(JSON.stringify(tuiBefore)), args)
+
+  const cliPlan = updateCliConfig(cliFile, args)
+  const tuiPlan = updateLegacyTuiConfig(tuiFile)
 
   printPlan(
     'Claude settings',
-    claudeFile,
-    settingsBefore,
-    settingsAfter,
+    {
+      file: claudeFile,
+      before: JSON.stringify(settingsBefore),
+      after: JSON.stringify(settingsAfter),
+    },
     args.dryRun,
   )
-  printPlan('OpenCode TUI config', tuiFile, tuiBefore, tuiAfter, args.dryRun)
+  printPlan('OpenCode CLI config', cliPlan, args.dryRun)
+
+  if (tuiPlan) printPlan('Legacy tui.json', tuiPlan, args.dryRun)
 
   if (args.dryRun) return
 
-  writeJson(claudeFile, settingsAfter, args.dryRun)
-  writeJson(tuiFile, tuiAfter, args.dryRun)
+  if (claudeExists || !args.uninstall) {
+    writeJson(claudeFile, settingsAfter, args.dryRun)
+  }
+
+  if (cliExists || !args.uninstall) {
+    writeText(cliPlan.file, cliPlan.after, args.dryRun)
+  }
+
+  if (tuiPlan && tuiPlan.before !== tuiPlan.after) {
+    writeText(tuiPlan.file, tuiPlan.after, args.dryRun)
+  }
+
   console.log(
     args.uninstall
       ? 'Removed the program-resume hook and plugin entries.'
       : 'Installed the program-resume hook and plugin entries.',
   )
   console.log(`Claude hook: ${CLAUDE_HOOK}`)
-  console.log(`OpenCode plugin: ${OPENCODE_PLUGIN}`)
+  console.log(`OpenCode plugin: ${OPENCODE_PLUGIN_FILE}`)
 }
 
 try {

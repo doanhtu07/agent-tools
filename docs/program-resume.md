@@ -15,7 +15,7 @@ hook and OpenCode plugin work under Rex and herdr.
 | Agent       | Reporter                                         | Registration                                    |
 | ----------- | ------------------------------------------------ | ----------------------------------------------- |
 | Claude Code | `scripts/program-resume/claude/session-start.sh` | `~/.claude/settings.json` → `SessionStart` hook |
-| OpenCode    | `scripts/program-resume/opencode/tui.js`         | `~/.config/opencode/tui.json` → `plugin`        |
+| OpenCode    | `scripts/program-resume/opencode/tui.js`         | `~/.config/opencode/cli.json` → `plugins`       |
 
 Both read `OSC7577_TOKEN`, which only resume-capable terminals set. In any
 other terminal they do nothing.
@@ -45,7 +45,12 @@ node scripts/program-resume/install.mjs
 
 It is idempotent and preserves unrelated hooks and plugins. Before writing it
 backs up each file to `*.program-resume.bak`. It also removes the old
-`rex __internal session-start` hook, because the generic hook replaces it.
+`rex __internal session-start` hook, because the generic hook replaces it, and
+removes a stale entry from the old `tui.json` location.
+
+OpenCode TUI-only plugins belong in `cli.json` under `plugins`, and the entry
+must be a **directory**. The installer adds
+`scripts/program-resume/opencode`, whose root `tui.js` is the plugin part.
 
 ```sh
 node scripts/program-resume/install.mjs --dry-run   # show what would change

@@ -7,23 +7,39 @@ import path from 'node:path'
 import { execFileSync } from 'node:child_process'
 import { fileURLToPath, pathToFileURL } from 'node:url'
 
+import { parse } from 'jsonc-parser'
+
 import { buildSequence, signBody } from './lib/report.mjs'
 
 const HERE = path.dirname(fileURLToPath(import.meta.url))
 const INSTALLER = path.join(HERE, 'install.mjs')
 const CLAUDE_HOOK = path.join(HERE, 'claude/session-start.sh')
 const OPENCODE_PLUGIN = path.join(HERE, 'opencode/tui.js')
+const OPENCODE_PLUGIN_DIR = path.join(HERE, 'opencode')
 const TOKEN = 'dummy-token-replace-me'
 
 function mac(body) {
   return crypto.createHash('sha256').update(`${body}:${TOKEN}`).digest('hex')
 }
 
+function readJsonc(file) {
+  const errors = []
+  const value = parse(fs.readFileSync(file, 'utf8'), errors, {
+    allowTrailingComma: true,
+    disallowComments: false,
+  })
+
+  assert.equal(errors.length, 0, `${file} should stay valid JSONC`)
+  return value
+}
+
 function sequences(text) {
   const found = []
   const pattern = /\x1b\]7577;([^\x1b]*)\x1b\\/g
   let match
+
   while ((match = pattern.exec(text))) found.push(match[1])
+
   return found
 }
 
@@ -170,6 +186,7 @@ async function testOpenCodePlugin() {
     bodies = sequences(fs.readFileSync(tty, 'utf8'))
     assert.equal(bodies.length, 2)
     assert.match(bodies[1], /^pid=\d+:time=\d+:clear=1:mac=[0-9a-f]{64}$/)
+
     if (typeof dispose === 'function') await dispose()
   } finally {
     if (previousToken === undefined) delete process.env.OSC7577_TOKEN
@@ -185,10 +202,11 @@ function testInstaller() {
 
   try {
     const claudeFile = path.join(home, '.claude/settings.json')
+    const cliFile = path.join(home, '.config/opencode/cli.json')
     const tuiFile = path.join(home, '.config/opencode/tui.json')
 
     fs.mkdirSync(path.dirname(claudeFile), { recursive: true })
-    fs.mkdirSync(path.dirname(tuiFile), { recursive: true })
+    fs.mkdirSync(path.dirname(cliFile), { recursive: true })
 
     fs.writeFileSync(
       claudeFile,
@@ -214,8 +232,27 @@ function testInstaller() {
     )
 
     fs.writeFileSync(
+      cliFile,
+      `{
+  // Keep this comment.
+  "plugins": ["/tmp/existing-plugin"],
+  "theme": "test"
+}
+`,
+    )
+
+    fs.writeFileSync(
       tuiFile,
-      JSON.stringify({ plugin: ['file:///tmp/orca-tui.js'] }, null, 2),
+      JSON.stringify(
+        {
+          plugin: [
+            'file:///tmp/orca-tui.js',
+            'file:///tmp/program-resume/opencode/tui.js',
+          ],
+        },
+        null,
+        2,
+      ),
     )
 
     const run = (...args) =>
@@ -226,10 +263,10 @@ function testInstaller() {
     run()
 
     let settings = JSON.parse(fs.readFileSync(claudeFile, 'utf8'))
-
     const commands = settings.hooks.SessionStart.flatMap((group) =>
       group.hooks.map((hook) => hook.command),
     )
+
     assert.ok(commands.some((command) => command.includes('orca-hook.sh')))
     assert.ok(
       commands.some((command) =>
@@ -242,16 +279,18 @@ function testInstaller() {
       ),
     )
 
-    let tui = JSON.parse(fs.readFileSync(tuiFile, 'utf8'))
-    assert.ok(tui.plugin.some((entry) => entry.includes('orca-tui.js')))
-    assert.ok(
-      tui.plugin.some((entry) =>
-        entry.includes('program-resume/opencode/tui.js'),
-      ),
-    )
+    let cli = readJsonc(cliFile)
+    assert.deepEqual(cli.plugins, ['/tmp/existing-plugin', OPENCODE_PLUGIN_DIR])
+    assert.match(fs.readFileSync(cliFile, 'utf8'), /Keep this comment/)
 
-    // Re-running must not duplicate our entries.
+    let tui = readJsonc(tuiFile)
+    assert.deepEqual(tui.plugin, ['file:///tmp/orca-tui.js'])
+
+    // Re-running must not duplicate the entry.
     run()
+
+    cli = readJsonc(cliFile)
+    assert.deepEqual(cli.plugins, ['/tmp/existing-plugin', OPENCODE_PLUGIN_DIR])
 
     settings = JSON.parse(fs.readFileSync(claudeFile, 'utf8'))
     const ourHooks = settings.hooks.SessionStart.flatMap(
@@ -259,6 +298,7 @@ function testInstaller() {
     ).filter((hook) =>
       hook.command.includes('program-resume/claude/session-start.sh'),
     )
+
     assert.equal(ourHooks.length, 1)
 
     // Uninstall must leave unrelated entries alone.
@@ -268,15 +308,39 @@ function testInstaller() {
     const afterUninstall = settings.hooks.SessionStart.flatMap((group) =>
       group.hooks.map((hook) => hook.command),
     )
+
     assert.ok(
       afterUninstall.some((command) => command.includes('orca-hook.sh')),
     )
     assert.ok(
       !afterUninstall.some((command) => command.includes('program-resume')),
     )
-    tui = JSON.parse(fs.readFileSync(tuiFile, 'utf8'))
-    assert.ok(tui.plugin.some((entry) => entry.includes('orca-tui.js')))
-    assert.ok(!tui.plugin.some((entry) => entry.includes('program-resume')))
+
+    cli = readJsonc(cliFile)
+    assert.deepEqual(cli.plugins, ['/tmp/existing-plugin'])
+
+    tui = readJsonc(tuiFile)
+    assert.deepEqual(tui.plugin, ['file:///tmp/orca-tui.js'])
+  } finally {
+    fs.rmSync(home, { recursive: true, force: true })
+  }
+}
+
+function testDryRunCreatesNothing() {
+  const home = fs.mkdtempSync(path.join(os.tmpdir(), 'program-resume-dry-'))
+  const claudeFile = path.join(home, '.claude/settings.json')
+  const cliFile = path.join(home, '.config/opencode/cli.json')
+
+  try {
+    const output = execFileSync(
+      process.execPath,
+      [INSTALLER, '--home', home, '--dry-run'],
+      { encoding: 'utf8' },
+    )
+
+    assert.match(output, /would update/)
+    assert.ok(!fs.existsSync(claudeFile))
+    assert.ok(!fs.existsSync(cliFile))
   } finally {
     fs.rmSync(home, { recursive: true, force: true })
   }
@@ -285,5 +349,6 @@ function testInstaller() {
 testSpecExample()
 testClaudeHook()
 testInstaller()
+testDryRunCreatesNothing()
 await testOpenCodePlugin()
 console.log('program-resume: all tests passed')
