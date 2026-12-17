@@ -102,6 +102,65 @@ Immutability requires creating a new parent reference on every update (e.g. `new
 
 `useMobxSelector` requires a **stable selector** (wrap in `useCallback`) that **shallow-copies** the value it returns. An inline selector changes identity every render and tears down/recreates the reaction each commit.
 
+## Store Naming and Binding
+
+### Name every store reference `*Store`
+
+Anything that holds a store — a class, a variable, a field, a parameter, a destructured binding — has a name ending in `Store`. Not just the class.
+
+```typescript
+// ❌ Wrong
+const store = new AssistStore(rootStore, { client })
+private readonly router: ChannelRouterStore
+readonly participants: ParticipantStore
+const { view } = channelRouterStore
+
+// ✅ Correct
+const assistStore = new AssistStore(rootStore, { client })
+private readonly channelRouterStore: ChannelRouterStore
+readonly participantStore: ParticipantStore
+const { viewStore } = channelRouterStore
+```
+
+- A class that holds MobX state (`makeAutoObservable`) ends in `Store`: `AssistTurnStore`, not `AssistTurnRunner`.
+- A plain class with no state is **not** a store and does not take the suffix (`ChatTeardown`, `AssistHistoryReplayer`).
+- The root store is always `rootStore`. Don't call it `store`.
+- Name a variable after its class: `ChatLifecycleStore` → `chatLifecycleStore`. A single-store test names it the same way (`assistStore`), not `store`.
+- File names follow the class: `assist-turn-store.ts` holds `AssistTurnStore`.
+
+### Bind stores at the top; read with one dot
+
+Every store a function uses is bound to a local at the **top** of the function. Call sites then read `localStore.member` — never a chain of store hops.
+
+```typescript
+// ❌ Wrong — chained hops at the call site
+if (
+  assistStore.turnStore.isSendInProgress ||
+  channelRouterStore.startStore.isStartInProgress ||
+  connectionStore.participantStore.isAnyAgentConnected
+) { ... }
+
+// ✅ Correct — declarations at the top (one hop each), one dot at the call site
+const { assistStore, channelRouterStore, twilioChannelStore } = this.rootStore
+const { startStore } = channelRouterStore
+const { connectionStore } = twilioChannelStore
+const { participantStore } = connectionStore
+const { turnStore } = assistStore
+
+if (
+  turnStore.isSendInProgress ||
+  startStore.isStartInProgress ||
+  participantStore.isAnyAgentConnected
+) { ... }
+```
+
+- Declarations may chain as deep as needed, one hop per line: `const { connectionStore } = twilioChannelStore`.
+- A store that can be `null` (e.g. `assistStore`) is guarded first, and its sub-store is bound right after the guard: `if (!assistStore) return`, then `const { turnStore } = assistStore`.
+- A class that holds a store in a field reads it into a local at the top of the method: `const { channelRouterStore } = this`.
+- **React Native**: destructure from the nearest store in the component's top block (`const { isComposerEnabled } = channelRouterStore.viewStore`). A value a callback must read _when it runs_ is read from the bound store inside the callback, not destructured at render.
+- **Angular**: bind a sub-store as a class field in the `Stores` section (`private readonly viewStore = this.channelRouterStore.viewStore`).
+- Tests may chain in assertions; this rule is for production code.
+
 ## makeAutoObservable
 
 Use `makeAutoObservable` over `makeObservable` — it infers all members by default, so new properties/methods don't need explicit annotations.
@@ -335,5 +394,9 @@ The following conventions are recommended for this project because **React Compi
 8. Treat the observable-value destructuring requirement as a **React Compiler compatibility workaround**, not as a general requirement of MobX itself.
 
 9. **Use `useMobxSelector` for granular reactivity with `Map`/`Set` lookups or nested object access** — destructuring the parent and reading a child causes re-renders for every sibling change due to immutable parent references. `useMobxSelector` tracks only the specific value returned by the selector.
+
+10. **Every store reference ends in `Store`** — classes, variables, fields, parameters and destructured bindings (`participantStore`, never `participants` or `store`). The root is `rootStore`. A stateless helper class is not a store and takes no suffix.
+
+11. **Bind stores at the top of the function and read with one dot** — `const { startStore } = channelRouterStore` at the top, then `startStore.isStartInProgress` at the call site. Never chain store hops inline (`channelRouterStore.startStore.isStartInProgress`).
 
 If React Compiler is disabled in the future, items 5–8 should be reevaluated. In particular, direct observable property access such as `launcher.isOpen` should normally be valid with `mobx-react-lite`'s `observer`.
