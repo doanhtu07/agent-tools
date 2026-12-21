@@ -42,3 +42,27 @@ export default MyComponent
 2. **Effects** - Group all useEffect, useLayoutEffect, and other side effects under `// MARK: Effects`
 3. **Preparation** - Define styles (StyleSheet.create), derived data, and any style-related variables under `// MARK: Preparation`
 4. **Renderers** - Return JSX (or `null`) under `// MARK: Renderers`
+
+## Shared values (strict setters)
+
+Shared values that cross a component, hook, or provider boundary are owned by
+whoever calls `useSharedValue`. The owner is the **only** place that may
+mutate the raw value; consumers get a read-only handle plus owner actions.
+
+- **Read-only handles:** type passed shared values as `ReadSharedValue<T>`
+  (for example `@/types/shared-value`) in props, hook params, and context. It
+  allows `.value` reads but makes `.set()`, `.modify()`, and `.value =`
+  compile errors.
+- **Owner actions:** the owner exposes named action callbacks (for example
+  `setCameraPose`, `fillCell`, `replaceFilled`, `clearTarget`, `selectTarget`,
+  `requestCenter`, `startExit`). Consumers call those actions instead of
+  writing the shared value.
+- **Worklets:** actions invoked from gestures or `useAnimatedReaction` must be
+  worklets (`'worklet'` directive inside `useCallback`) and may only touch
+  shared values owned by the same owner. Give actions meaningful names, not
+  raw per-value setters like `setScale`.
+- **Local values:** a shared value that never leaves its component/hook may be
+  mutated directly inside the owner. If it is passed to a child, pass it as
+  `ReadSharedValue<T>` so only the owner writes.
+- **Traceability:** a grep for `.set(`, `.modify(`, or `.value =` on a shared
+  value should only match its owner file.
