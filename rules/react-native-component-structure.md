@@ -43,6 +43,26 @@ export default MyComponent
 3. **Preparation** - Define styles (StyleSheet.create), derived data, and any style-related variables under `// MARK: Preparation`
 4. **Renderers** - Return JSX (or `null`) under `// MARK: Renderers`
 
+## `components/` vs `features/`
+
+- `components/` holds **generic, presentational** building blocks. They may use
+  app-wide providers (theme, store) but must not import a feature's
+  providers/hooks, so they stay reusable outside that feature.
+- `features/<feature>/` holds **feature-bound** components. They may read that
+  feature's providers/hooks directly instead of receiving the same values as
+  props.
+- **Prop-plumbing signal:** a component belongs in its feature when its parent
+  destructures one or more `use*()` hooks only to feed its props, or when most
+  of its props are values that already exist in a provider the component could
+  call itself. Move the component (and its internal children) into the feature
+  and let it read those hooks directly.
+- High prop count alone is **not** the signal. Presentation knobs (`variant`,
+  `size`, `testID`, `onPress`, render slots) are legitimate props for a generic
+  component; keep those in `components/`.
+- When a component must stay generic but only one feature uses it, add a thin
+  feature container that reads the hooks and passes plain data down to the
+  generic component.
+
 ## Shared values (strict setters)
 
 Shared values that cross a component, hook, or provider boundary are owned by
