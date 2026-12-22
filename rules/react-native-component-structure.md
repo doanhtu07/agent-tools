@@ -61,6 +61,10 @@ mutate the raw value; consumers get a read-only handle plus owner actions.
   worklets (`'worklet'` directive inside `useCallback`) and may only touch
   shared values owned by the same owner. Give actions meaningful names, not
   raw per-value setters like `setScale`.
+- **`useAnimatedReaction`:** never pass the third `dependencies` argument. It
+  only applies to Reanimated on the web without the Babel plugin and is ignored
+  on native (Reanimated logs a dev warning). Worklet closures are tracked
+  automatically; keep captured values in shared values or stable callbacks.
 - **Local values:** a shared value that never leaves its component/hook may be
   mutated directly inside the owner. If it is passed to a child, pass it as
   `ReadSharedValue<T>` so only the owner writes.
