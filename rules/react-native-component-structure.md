@@ -63,16 +63,33 @@ export default MyComponent
   feature container that reads the hooks and passes plain data down to the
   generic component.
 
-## Shared values (strict setters)
+## Shared values (strict getters and setters)
 
 Shared values that cross a component, hook, or provider boundary are owned by
 whoever calls `useSharedValue`. The owner is the **only** place that may
 mutate the raw value; consumers get a read-only handle plus owner actions.
 
+Define the read-only type as:
+
+```ts
+import type { SharedValue } from 'react-native-reanimated'
+
+export type ReadSharedValue<T> = Omit<
+  SharedValue<T>,
+  'value' | 'set' | 'modify'
+>
+```
+
+- **Always use `.get()` / `.set()`:** React Compiler is enabled, and it hoists
+  direct `.value` reads from memoized callbacks into render-phase dependency
+  checks, causing `SharedValue read during render` warnings. Read with `.get()`
+  and write with `.set(...)` (including `.set(prev => ...)` for updates). Never
+  read or write a shared value during render — only inside worklets, callbacks,
+  gestures, animations, or effects.
 - **Read-only handles:** type passed shared values as `ReadSharedValue<T>`
   (for example `@/types/shared-value`) in props, hook params, and context. It
-  allows `.value` reads but makes `.set()`, `.modify()`, and `.value =`
-  compile errors.
+  allows `.get()` reads but makes `.value`, `.set()`, and `.modify()` compile
+  errors.
 - **Owner actions:** the owner exposes named action callbacks (for example
   `setCameraPose`, `fillCell`, `replaceFilled`, `clearTarget`, `selectTarget`,
   `requestCenter`, `startExit`). Consumers call those actions instead of
@@ -86,7 +103,7 @@ mutate the raw value; consumers get a read-only handle plus owner actions.
   on native (Reanimated logs a dev warning). Worklet closures are tracked
   automatically; keep captured values in shared values or stable callbacks.
 - **Local values:** a shared value that never leaves its component/hook may be
-  mutated directly inside the owner. If it is passed to a child, pass it as
-  `ReadSharedValue<T>` so only the owner writes.
-- **Traceability:** a grep for `.set(`, `.modify(`, or `.value =` on a shared
-  value should only match its owner file.
+  mutated directly inside the owner via `.set()`. If it is passed to a child,
+  pass it as `ReadSharedValue<T>` so only the owner writes.
+- **Traceability:** a grep for `.value` should not match shared-value accesses;
+  `.set()` and `.modify()` should only match the shared value's owner file.
