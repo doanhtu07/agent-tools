@@ -16,13 +16,14 @@ folder instead of a long file:
 
 ```text
 UserCard/
-  UserCard.tsx          # the component
-  UserCardHeader.tsx    # sub-component
-  UserCardActions.tsx   # sub-component
-  useUserCardState.ts   # hook
-  UserCard.types.ts     # types
-  UserCard.constants.ts # constants
-  index.ts              # re-exports UserCard
+  UserCard.tsx                # the component
+  UserCardHeader.tsx          # sub-component
+  UserCardActions.tsx         # sub-component
+  hooks/
+    useUserCardState.ts       # hook
+  UserCard.types.ts           # types
+  UserCard.constants.ts       # constants
+  index.ts                    # re-exports UserCard
 ```
 
 - Name the file after the component or hook it contains.
@@ -30,5 +31,6 @@ UserCard/
   from the folder, not from its inner files.
 - Keep sub-components private to the folder that owns them. If two folders
   need one, promote it to its own folder at the shared level.
-- Group hooks the same way: one hook per file, in a `hooks/` folder when
-  several components share them.
+- Put every hook in a `hooks/` folder next to the component or provider that
+  owns it, even when there is only one hook. Shared cross-feature hooks go in
+  the top-level `hooks/` folder.
