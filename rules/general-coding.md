@@ -17,6 +17,11 @@
   of the same thought, separate them with a blank line.
 - Conversely, keep tightly related one-liners together; do not scatter them.
 
+## No em dashes
+
+- Never use em dashes (Unicode U+2014) in any text or content: code, comments, documentation, UI copy, captions, descriptions, commit messages, or agent responses.
+- Use a comma, colon, parentheses, a period, or a regular hyphen instead.
+
 ## Larger files
 
 - Use `// MARK: <name>` comments to group related top-level functions, types,
