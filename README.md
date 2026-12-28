@@ -17,7 +17,7 @@ pnpm install
 - **canvas-design** — Creates original visual art (posters, prints, designs) as `.png` or `.pdf` files, starting from a written design philosophy and refining it into a crafted, museum-quality composition.
   - Source: [anthropics/skills](https://github.com/anthropics/skills/tree/main/skills/canvas-design)
 
-- **chrome-debugging** — Opens a separate debug Chrome on port 9222 with its own profile, connects over CDP (Playwright/Puppeteer), keeps your normal Chrome untouched, and restores debug tabs with `--restore-last-session`.
+- **chrome-debugging** — Opens a separate debug Chrome on port 9222 with its own profile, connects over CDP (Playwright/Puppeteer), keeps your normal Chrome untouched, restores debug tabs with `--restore-last-session`, and can run in the background without stealing window focus.
   - Source: [skills/chrome-debugging.md](skills/chrome-debugging.md)
 
 - **frontend-design** — Guides distinctive, intentional UI design work, helping with aesthetic direction and typography so the result doesn't look like a templated default.
