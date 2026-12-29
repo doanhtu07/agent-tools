@@ -27,6 +27,12 @@
 - Use `// MARK: <name>` comments to group related top-level functions, types,
   helpers, and sections in a larger file.
 - Keep groups in a predictable order, and put a blank line between them.
+- Keep code files under roughly 400 lines. Avoid 450-500+ line files unless it
+  is truly necessary (for example a JSON data file or generated artifact that
+  cannot be split). If a file can be split into smaller modules, do it: extract
+  cohesive sections into sibling files with clear names, keep public exports
+  stable, and leave the original file as the thin entry point. Smaller files
+  make the architecture and its components easier to see.
 
 ```ts
 // MARK: Types
