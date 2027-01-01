@@ -36,8 +36,12 @@ function testInstallAndUninstall() {
   const configDir = path.join(home, '.config/opencode')
   const configFile = path.join(configDir, 'opencode.jsonc')
   const claudeLink = path.join(home, '.claude/rules/agent-tools')
+  const codexDir = path.join(home, '.codex')
+  const codexFile = path.join(codexDir, 'AGENTS.md')
+  const rtkLine = '@~/.codex/RTK.md\n'
 
   fs.mkdirSync(configDir, { recursive: true })
+  fs.mkdirSync(codexDir, { recursive: true })
   fs.writeFileSync(
     configFile,
     `{
@@ -47,6 +51,7 @@ function testInstallAndUninstall() {
 }
 `,
   )
+  fs.writeFileSync(codexFile, rtkLine)
 
   try {
     run(home)
@@ -58,11 +63,18 @@ function testInstallAndUninstall() {
     assert.deepEqual(config.instructions, ['~/existing.md', INSTRUCTION])
     assert.match(fs.readFileSync(configFile, 'utf8'), /Keep this comment/)
 
+    let codex = fs.readFileSync(codexFile, 'utf8')
+    assert.ok(codex.startsWith(rtkLine))
+    assert.match(codex, /<!-- agent-tools rules start -->/)
+    assert.match(codex, /<!-- source: rules\/general-coding\.md -->/)
+    assert.ok(codex.trimEnd().endsWith('<!-- agent-tools rules end -->'))
+
     // Re-running must not duplicate the entry.
     run(home)
 
     config = readJsonc(configFile)
     assert.deepEqual(config.instructions, ['~/existing.md', INSTRUCTION])
+    assert.equal(fs.readFileSync(codexFile, 'utf8'), codex)
 
     run(home, '--uninstall')
 
@@ -70,6 +82,7 @@ function testInstallAndUninstall() {
     config = readJsonc(configFile)
     assert.deepEqual(config.instructions, ['~/existing.md'])
     assert.match(fs.readFileSync(configFile, 'utf8'), /Keep this comment/)
+    assert.equal(fs.readFileSync(codexFile, 'utf8'), rtkLine)
   } finally {
     fs.rmSync(home, { recursive: true, force: true })
   }
@@ -79,14 +92,17 @@ function testDryRunCreatesNothing() {
   const home = fs.mkdtempSync(path.join(os.tmpdir(), 'agent-rules-dry-'))
   const configFile = path.join(home, '.config/opencode/opencode.jsonc')
   const claudeLink = path.join(home, '.claude/rules/agent-tools')
+  const codexFile = path.join(home, '.codex/AGENTS.md')
 
   try {
     const output = run(home, '--dry-run')
 
     assert.match(output, /would link/)
     assert.match(output, /would update/)
+    assert.match(output, /would update Codex rules/)
     assert.ok(!fs.existsSync(claudeLink))
     assert.ok(!fs.existsSync(configFile))
+    assert.ok(!fs.existsSync(codexFile))
   } finally {
     fs.rmSync(home, { recursive: true, force: true })
   }

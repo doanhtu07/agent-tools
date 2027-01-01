@@ -1,6 +1,7 @@
 #!/usr/bin/env node
 /**
- * Install the shared agent rules in `rules/` for Claude Code and OpenCode.
+ * Install the shared agent rules in `rules/` for Claude Code, OpenCode, and
+ * Codex.
  *
  *   node scripts/agent-rules/install.mjs
  *   node scripts/agent-rules/install.mjs --dry-run
@@ -8,7 +9,9 @@
  *
  * Claude reads `~/.claude/rules/` for every project; a directory symlink lets
  * it see this checkout's rules. OpenCode reads the same files through its
- * `instructions` array.
+ * `instructions` array. Codex reads one global `~/.codex/AGENTS.md`, so the
+ * installer manages a marked block containing the concatenated rule files and
+ * preserves the rest of the file (such as the RTK reference).
  */
 
 import fs from 'node:fs'
@@ -24,9 +27,11 @@ const RULES_DIR = path.join(ROOT, 'rules')
 
 const CLAUDE_RULE_LINK = 'agent-tools'
 const OPENCODE_INSTRUCTION = '~/.claude/rules/agent-tools/*.md'
+const CODEX_START = '<!-- agent-tools rules start -->'
+const CODEX_END = '<!-- agent-tools rules end -->'
 
 function usage() {
-  console.log(`Install the shared agent rules for Claude Code and OpenCode.
+  console.log(`Install the shared agent rules for Claude Code, OpenCode, and Codex.
 
 Usage
   node scripts/agent-rules/install.mjs [options]
@@ -34,7 +39,7 @@ Usage
 Options
   --home <dir>    use this home instead of $HOME (tests)
   --dry-run       print changes without writing
-  --uninstall     remove the Claude symlink and OpenCode instruction entry
+  --uninstall     remove the Claude symlink, OpenCode entry, and Codex block
   -h, --help      this text
 `)
 }
@@ -189,11 +194,87 @@ function updateOpenCodeConfig(home, { dryRun, uninstall }) {
   )
 }
 
+function renderRulesBlock() {
+  const entries = fs
+    .readdirSync(RULES_DIR)
+    .filter((name) => name.endsWith('.md'))
+    .sort()
+
+  const sections = entries.map((name) => {
+    const content = fs.readFileSync(path.join(RULES_DIR, name), 'utf8').trim()
+
+    return `<!-- source: rules/${name} -->\n\n${content}`
+  })
+
+  return [CODEX_START, ...sections, CODEX_END].join('\n\n')
+}
+
+function updateCodexAgents(home, { dryRun, uninstall }) {
+  const file = path.join(home, '.codex/AGENTS.md')
+  const before = fs.existsSync(file) ? fs.readFileSync(file, 'utf8') : ''
+  const start = before.indexOf(CODEX_START)
+  const end = before.indexOf(CODEX_END)
+
+  if ((start === -1) !== (end === -1)) {
+    throw new Error(`${file} has an incomplete agent-tools rules block`)
+  }
+
+  let after = before
+
+  if (uninstall) {
+    if (start === -1) {
+      console.log(`unchanged Codex rules: ${file}`)
+      return
+    }
+
+    after = `${before.slice(0, start)}${before.slice(end + CODEX_END.length)}`
+    after = after
+      .replace(/\n{3,}/g, '\n\n')
+      .replace(/^\n+/, '')
+      .trimEnd()
+    if (after) after += '\n'
+  } else {
+    const block = renderRulesBlock()
+
+    if (start !== -1) {
+      after = `${before.slice(0, start)}${block}${before.slice(
+        end + CODEX_END.length,
+      )}`
+    } else if (before.trim()) {
+      after = `${before.trimEnd()}\n\n${block}\n`
+    } else {
+      after = `${block}\n`
+    }
+  }
+
+  if (after === before) {
+    console.log(`unchanged Codex rules: ${file}`)
+    return
+  }
+
+  if (!dryRun) {
+    fs.mkdirSync(path.dirname(file), { recursive: true })
+
+    const backup = `${file}.agent-tools.bak`
+
+    if (fs.existsSync(file) && !fs.existsSync(backup)) {
+      fs.copyFileSync(file, backup)
+    }
+
+    fs.writeFileSync(file, after)
+  }
+
+  console.log(
+    `${uninstall ? 'removed' : dryRun ? 'would update' : 'updated'} Codex rules: ${file}`,
+  )
+}
+
 function main() {
   const args = parseArgs(process.argv.slice(2))
 
   updateClaudeLink(args.home, args)
   updateOpenCodeConfig(args.home, args)
+  updateCodexAgents(args.home, args)
 }
 
 try {

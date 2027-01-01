@@ -14,6 +14,7 @@ import { buildSequence, signBody } from './lib/report.mjs'
 const HERE = path.dirname(fileURLToPath(import.meta.url))
 const INSTALLER = path.join(HERE, 'install.mjs')
 const CLAUDE_HOOK = path.join(HERE, 'claude/session-start.sh')
+const CODEX_HOOK = path.join(HERE, 'codex/session-start.sh')
 const OPENCODE_PLUGIN = path.join(HERE, 'opencode/tui.js')
 const OPENCODE_PLUGIN_DIR = path.join(HERE, 'opencode')
 const TOKEN = 'dummy-token-replace-me'
@@ -135,6 +136,65 @@ function testClaudeHook() {
   }
 }
 
+function testCodexHook() {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'program-resume-codex-'))
+  const tty = path.join(dir, 'tty')
+
+  try {
+    const stdin = JSON.stringify({
+      session_id: '019a2f7e-5b1c-7d3e-9f40-6a8b2c1d0e57',
+      cwd: '/tmp/example project',
+      hook_event_name: 'SessionStart',
+      source: 'startup',
+    })
+
+    execFileSync('/bin/sh', [CODEX_HOOK], {
+      input: stdin,
+      env: {
+        ...process.env,
+        CODEX_AGENT_PID: '12345',
+        OSC7577_TOKEN: TOKEN,
+        PROGRAM_RESUME_TTY: tty,
+      },
+    })
+
+    const bodies = sequences(fs.readFileSync(tty, 'utf8'))
+    assert.equal(bodies.length, 1)
+
+    const body = bodies[0]
+
+    assert.match(
+      body,
+      /^pid=12345:time=\d+:argv=[^:]+:cwd=[^:]+:mac=[0-9a-f]{64}$/,
+    )
+
+    const marker = ':mac='
+    const index = body.lastIndexOf(marker)
+
+    assert.equal(body.slice(index + marker.length), mac(body.slice(0, index)))
+
+    const argv = body
+      .match(/:argv=([^:]+):/)[1]
+      .split(',')
+      .map((value) => Buffer.from(value, 'base64').toString('utf8'))
+
+    assert.deepEqual(argv, [
+      'codex',
+      'resume',
+      '019a2f7e-5b1c-7d3e-9f40-6a8b2c1d0e57',
+    ])
+
+    const cwd = Buffer.from(
+      body.match(/:cwd=([^:]+):mac=/)[1],
+      'base64',
+    ).toString('utf8')
+
+    assert.equal(cwd, '/tmp/example project')
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true })
+  }
+}
+
 async function testOpenCodePlugin() {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'program-resume-opencode-'))
   const tty = path.join(dir, 'tty')
@@ -202,11 +262,31 @@ function testInstaller() {
 
   try {
     const claudeFile = path.join(home, '.claude/settings.json')
+    const codexFile = path.join(home, '.codex/hooks.json')
     const cliFile = path.join(home, '.config/opencode/cli.json')
     const tuiFile = path.join(home, '.config/opencode/tui.json')
 
     fs.mkdirSync(path.dirname(claudeFile), { recursive: true })
+    fs.mkdirSync(path.dirname(codexFile), { recursive: true })
     fs.mkdirSync(path.dirname(cliFile), { recursive: true })
+
+    fs.writeFileSync(
+      codexFile,
+      JSON.stringify(
+        {
+          hooks: {
+            PreToolUse: [
+              {
+                matcher: 'Bash',
+                hooks: [{ type: 'command', command: 'rtk hook codex' }],
+              },
+            ],
+          },
+        },
+        null,
+        2,
+      ),
+    )
 
     fs.writeFileSync(
       claudeFile,
@@ -286,6 +366,17 @@ function testInstaller() {
     let tui = readJsonc(tuiFile)
     assert.deepEqual(tui.plugin, ['file:///tmp/orca-tui.js'])
 
+    let codex = JSON.parse(fs.readFileSync(codexFile, 'utf8'))
+    assert.equal(codex.hooks.PreToolUse[0].hooks[0].command, 'rtk hook codex')
+    const codexCommands = codex.hooks.SessionStart.flatMap((group) =>
+      group.hooks.map((hook) => hook.command),
+    )
+    assert.ok(
+      codexCommands.some((command) =>
+        command.includes('program-resume/codex/session-start.sh'),
+      ),
+    )
+
     // Re-running must not duplicate the entry.
     run()
 
@@ -300,6 +391,15 @@ function testInstaller() {
     )
 
     assert.equal(ourHooks.length, 1)
+
+    codex = JSON.parse(fs.readFileSync(codexFile, 'utf8'))
+    const ourCodexHooks = codex.hooks.SessionStart.flatMap(
+      (group) => group.hooks,
+    ).filter((hook) =>
+      hook.command.includes('program-resume/codex/session-start.sh'),
+    )
+    assert.equal(ourCodexHooks.length, 1)
+    assert.equal(codex.hooks.PreToolUse.length, 1)
 
     // Uninstall must leave unrelated entries alone.
     run('--uninstall')
@@ -321,6 +421,10 @@ function testInstaller() {
 
     tui = readJsonc(tuiFile)
     assert.deepEqual(tui.plugin, ['file:///tmp/orca-tui.js'])
+
+    codex = JSON.parse(fs.readFileSync(codexFile, 'utf8'))
+    assert.equal(codex.hooks.SessionStart, undefined)
+    assert.equal(codex.hooks.PreToolUse.length, 1)
   } finally {
     fs.rmSync(home, { recursive: true, force: true })
   }
@@ -329,6 +433,7 @@ function testInstaller() {
 function testDryRunCreatesNothing() {
   const home = fs.mkdtempSync(path.join(os.tmpdir(), 'program-resume-dry-'))
   const claudeFile = path.join(home, '.claude/settings.json')
+  const codexFile = path.join(home, '.codex/hooks.json')
   const cliFile = path.join(home, '.config/opencode/cli.json')
 
   try {
@@ -340,6 +445,7 @@ function testDryRunCreatesNothing() {
 
     assert.match(output, /would update/)
     assert.ok(!fs.existsSync(claudeFile))
+    assert.ok(!fs.existsSync(codexFile))
     assert.ok(!fs.existsSync(cliFile))
   } finally {
     fs.rmSync(home, { recursive: true, force: true })
@@ -348,6 +454,7 @@ function testDryRunCreatesNothing() {
 
 testSpecExample()
 testClaudeHook()
+testCodexHook()
 testInstaller()
 testDryRunCreatesNothing()
 await testOpenCodePlugin()

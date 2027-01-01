@@ -31,13 +31,13 @@ pnpm install
 
 ## Tools
 
-- [`Agent rules`](docs/agent-rules.md) — shared always-on coding rules for Claude Code and OpenCode. One Markdown source installed as a Claude user rule and an OpenCode `instructions` entry.
+- [`Agent rules`](docs/agent-rules.md) — shared always-on coding rules for Claude Code, OpenCode, and Codex. One Markdown source installed as a Claude user rule, an OpenCode `instructions` entry, and a generated block in Codex's `~/.codex/AGENTS.md`.
 
-- [`Program resume`](docs/program-resume.md) — OSC 7577 reporters that restore Claude Code and OpenCode conversations after a terminal restart. One setup for Rex and herdr: a Claude `SessionStart` hook plus an OpenCode TUI plugin.
+- [`Program resume`](docs/program-resume.md) — OSC 7577 reporters that restore Claude Code, Codex, and OpenCode conversations after a terminal restart. One setup for Rex and herdr: Claude and Codex `SessionStart` hooks plus an OpenCode TUI plugin.
 
 - [`pnpm where`](docs/where.md) — find where MCP servers and skills are defined, and which copy wins
 
-- [`scripts/run-playwright-mcp.sh`](scripts/run-playwright-mcp.sh) — Playwright MCP pinned to this repo's `@playwright/mcp`, driving installed Chrome. Registered globally for both Claude Code and OpenCode.
+- [`scripts/run-playwright-mcp.sh`](scripts/run-playwright-mcp.sh) — Playwright MCP pinned to this repo's `@playwright/mcp`, driving installed Chrome. Registered globally for Claude Code, OpenCode, and Codex.
 
 - [`Cua Driver`](docs/cua-driver.md) — standalone install notes for the Cua Driver desktop-automation daemon (macOS, Windows, Linux).
 

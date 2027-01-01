@@ -1,13 +1,13 @@
 #!/usr/bin/env node
 /**
- * Register the OSC 7577 reporters with Claude Code and OpenCode.
+ * Register the OSC 7577 reporters with Claude Code, OpenCode, and Codex.
  *
  *   node scripts/program-resume/install.mjs
  *   node scripts/program-resume/install.mjs --dry-run
  *   node scripts/program-resume/install.mjs --uninstall
  *
- * The Claude reporter is a SessionStart hook. The OpenCode reporter is a
- * TUI-only plugin directory listed in cli.json. Both point at files in this
+ * The Claude and Codex reporters are SessionStart hooks. The OpenCode reporter
+ * is a TUI-only plugin directory listed in cli.json. All point at files in this
  * checkout, so editing the checkout changes what runs; re-run this script if
  * the checkout moves.
  */
@@ -21,15 +21,17 @@ import { applyEdits, modify, parse } from 'jsonc-parser'
 
 const HERE = path.dirname(fileURLToPath(import.meta.url))
 const CLAUDE_HOOK = path.join(HERE, 'claude/session-start.sh')
+const CODEX_HOOK = path.join(HERE, 'codex/session-start.sh')
 const OPENCODE_PLUGIN_DIR = path.join(HERE, 'opencode')
 const OPENCODE_PLUGIN_FILE = path.join(OPENCODE_PLUGIN_DIR, 'tui.js')
 
 const CLAUDE_MARKER = 'scripts/program-resume/claude/session-start.sh'
+const CODEX_MARKER = 'scripts/program-resume/codex/session-start.sh'
 const OPENCODE_MARKER = 'program-resume/opencode'
 const LEGACY_REX_HOOK = 'rex __internal session-start'
 
 function usage() {
-  console.log(`Register the OSC 7577 reporters with Claude Code and OpenCode.
+  console.log(`Register the OSC 7577 reporters with Claude Code, OpenCode, and Codex.
 
 Usage
   node scripts/program-resume/install.mjs [options]
@@ -135,9 +137,19 @@ function hookCommand() {
   return `CLAUDE_AGENT_PID="$PPID" /bin/sh ${shellQuote(CLAUDE_HOOK)}`
 }
 
+function codexHookCommand() {
+  return `CODEX_AGENT_PID="$PPID" /bin/sh ${shellQuote(CODEX_HOOK)}`
+}
+
 function isOurHook(hook) {
   return (
     typeof hook?.command === 'string' && hook.command.includes(CLAUDE_MARKER)
+  )
+}
+
+function isOurCodexHook(hook) {
+  return (
+    typeof hook?.command === 'string' && hook.command.includes(CODEX_MARKER)
   )
 }
 
@@ -185,6 +197,47 @@ function updateClaudeSettings(settings, { uninstall }) {
   if (Object.keys(settings.hooks).length === 0) delete settings.hooks
 
   return settings
+}
+
+function updateCodexHooks(hooks, { uninstall }) {
+  hooks.hooks ??= {}
+
+  const groups = Array.isArray(hooks.hooks.SessionStart)
+    ? hooks.hooks.SessionStart
+    : []
+
+  if (
+    !Array.isArray(hooks.hooks.SessionStart) &&
+    hooks.hooks.SessionStart !== undefined
+  ) {
+    throw new Error('Codex hooks.json SessionStart must be an array')
+  }
+
+  const cleaned = []
+
+  for (const group of groups) {
+    const entries = Array.isArray(group?.hooks)
+      ? group.hooks.filter((hook) => !isOurCodexHook(hook))
+      : []
+
+    if (entries.length) cleaned.push({ ...group, hooks: entries })
+  }
+
+  if (!uninstall) {
+    cleaned.push({
+      hooks: [{ type: 'command', command: codexHookCommand(), timeout: 5 }],
+    })
+  }
+
+  if (cleaned.length) {
+    hooks.hooks.SessionStart = cleaned
+  } else {
+    delete hooks.hooks.SessionStart
+  }
+
+  if (Object.keys(hooks.hooks).length === 0) delete hooks.hooks
+
+  return hooks
 }
 
 function updateCliConfig(file, { uninstall }) {
@@ -259,15 +312,23 @@ function printPlan(label, { file, before, after }, dryRun) {
 function main() {
   const args = parseArgs(process.argv.slice(2))
   const claudeFile = path.join(args.home, '.claude/settings.json')
+  const codexFile = path.join(args.home, '.codex/hooks.json')
   const cliFile = path.join(args.home, '.config/opencode/cli.json')
   const tuiFile = path.join(args.home, '.config/opencode/tui.json')
 
   const claudeExists = fs.existsSync(claudeFile)
+  const codexExists = fs.existsSync(codexFile)
   const cliExists = fs.existsSync(cliFile)
 
   const settingsBefore = readJson(claudeFile, {})
   const settingsAfter = updateClaudeSettings(
     JSON.parse(JSON.stringify(settingsBefore)),
+    args,
+  )
+
+  const hooksBefore = readJson(codexFile, {})
+  const hooksAfter = updateCodexHooks(
+    JSON.parse(JSON.stringify(hooksBefore)),
     args,
   )
 
@@ -283,6 +344,15 @@ function main() {
     },
     args.dryRun,
   )
+  printPlan(
+    'Codex hooks',
+    {
+      file: codexFile,
+      before: JSON.stringify(hooksBefore),
+      after: JSON.stringify(hooksAfter),
+    },
+    args.dryRun,
+  )
   printPlan('OpenCode CLI config', cliPlan, args.dryRun)
 
   if (tuiPlan) printPlan('Legacy tui.json', tuiPlan, args.dryRun)
@@ -291,6 +361,10 @@ function main() {
 
   if (claudeExists || !args.uninstall) {
     writeJson(claudeFile, settingsAfter, args.dryRun)
+  }
+
+  if (codexExists || !args.uninstall) {
+    writeJson(codexFile, hooksAfter, args.dryRun)
   }
 
   if (cliExists || !args.uninstall) {
@@ -307,6 +381,7 @@ function main() {
       : 'Installed the program-resume hook and plugin entries.',
   )
   console.log(`Claude hook: ${CLAUDE_HOOK}`)
+  console.log(`Codex hook: ${CODEX_HOOK}`)
   console.log(`OpenCode plugin: ${OPENCODE_PLUGIN_FILE}`)
 }
 
